@@ -1,0 +1,107 @@
+import cv2
+import mediapipe as mp
+import time
+
+mp_drawing = mp.solutions.drawing_utils
+mp_pose = mp.solutions.pose
+
+cap = cv2.VideoCapture(0)
+
+pose = mp_pose.Pose()
+
+# Prompt system
+prompts = [
+    "Move freely",
+    "Only move your RIGHT hand",
+    "Only move your LEFT hand",
+    "Raise BOTH hands",
+    "Stay completely STILL",
+    "Try to do something else"
+]
+
+current_prompt = 0
+start_time = time.time()
+prompt_duration = 6  # seconds
+
+def check_right_hand(landmarks):
+    return landmarks[mp_pose.PoseLandmark.RIGHT_WRIST].y < landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER].y
+
+def check_left_hand(landmarks):
+    return landmarks[mp_pose.PoseLandmark.LEFT_WRIST].y < landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER].y
+
+def check_both_hands(landmarks):
+    return check_right_hand(landmarks) and check_left_hand(landmarks)
+
+def check_still(prev, current):
+    if prev is None:
+        return False
+    movement = 0
+    for i in range(len(current)):
+        movement += abs(current[i].x - prev[i].x) + abs(current[i].y - prev[i].y)
+    return movement < 0.02
+
+prev_landmarks = None
+
+while cap.isOpened():
+    ret, frame = cap.read()
+    if not ret:
+        break
+
+    frame = cv2.flip(frame, 1)
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    result = pose.process(rgb)
+
+    h, w, _ = frame.shape
+
+    success = False
+
+    if result.pose_landmarks:
+        landmarks = result.pose_landmarks.landmark
+
+        # Draw skeleton
+        mp_drawing.draw_landmarks(frame, result.pose_landmarks, mp_pose.POSE_CONNECTIONS)
+
+        # PROMPT LOGIC
+        if current_prompt == 1:
+            success = check_right_hand(landmarks)
+
+        elif current_prompt == 2:
+            success = check_left_hand(landmarks)
+
+        elif current_prompt == 3:
+            success = check_both_hands(landmarks)
+
+        elif current_prompt == 4:
+            success = check_still(prev_landmarks, landmarks)
+
+        prev_landmarks = landmarks
+
+    # Time-based prompt switching
+    if time.time() - start_time > prompt_duration:
+        current_prompt += 1
+        start_time = time.time()
+
+        if current_prompt >= len(prompts):
+            current_prompt = len(prompts) - 1  # stay on last
+
+    # Visual feedback
+    if success:
+        color = (0, 255, 0)  # green
+    else:
+        color = (0, 0, 255)  # red
+
+    # Overlay prompt
+    cv2.putText(frame, prompts[current_prompt], (50, 50),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, color, 3)
+
+    # Glitch effect (simple)
+    if not success and current_prompt != 0:
+        frame = cv2.GaussianBlur(frame, (15, 15), 0)
+
+    cv2.imshow("Determinism Installation", frame)
+
+    if cv2.waitKey(1) & 0xFF == 27:
+        break
+
+cap.release()
+cv2.destroyAllWindows()
